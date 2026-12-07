@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shipment Admin Dashboard</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 24px;
+      background-color: #ffffff;
+      color: #111827;
+    }
+    h1, h2 {
+      color: #166534;
+    }
+    form, table {
+      margin-bottom: 24px;
+      width: 100%;
+      max-width: 900px;
+      border-collapse: collapse;
+    }
+    input, select, button {
+      padding: 8px 10px;
+      margin: 4px 6px 4px 0;
+      border: 1px solid #cbd5e1;
+    }
+    button {
+      background-color: #16a34a;
+      color: #ffffff;
+      border: none;
+      cursor: pointer;
+    }
+    button:hover {
+      background-color: #15803d;
+    }
+    th, td {
+      border: 1px solid #e2e8f0;
+      padding: 8px 10px;
+      text-align: left;
+    }
+    th {
+      background-color: #f0fdf4;
+    }
+    #message {
+      margin: 12px 0;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <h1>Shipment Admin Dashboard</h1>
+  <div id="message"></div>
+
+  <h2>Login</h2>
+  <form id="loginForm">
+    <input type="email" id="loginEmail" placeholder="Email" required />
+    <input type="password" id="loginPassword" placeholder="Password" required />
+    <button type="submit">Log In</button>
+  </form>
+
+  <h2>Create Shipment</h2>
+  <form id="createForm">
+    <input type="text" id="trackingCode" placeholder="Tracking Code" required />
+    <input type="text" id="senderName" placeholder="Sender Name" required />
+    <input type="text" id="recipientName" placeholder="Recipient Name" required />
+    <input type="text" id="origin" placeholder="Origin" required />
+    <input type="text" id="destination" placeholder="Destination" required />
+    <button type="submit">Add Shipment</button>
+  </form>
+
+  <h2>Shipments</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Tracking Code</th>
+        <th>Sender</th>
+        <th>Recipient</th>
+        <th>Origin</th>
+        <th>Destination</th>
+        <th>Status</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="shipmentsBody"></tbody>
+  </table>
+
+  <script>
+    let token = localStorage.getItem('shipment_token') || '';
+    const messageEl = document.getElementById('message');
+    const shipmentsBody = document.getElementById('shipmentsBody');
+
+    function setMessage(text, isError = false) {
+      messageEl.textContent = text;
+      messageEl.style.color = isError ? '#b91c1c' : '#166534';
+    }
+
+    async function loadShipments() {
+      if (!token) {
+        shipmentsBody.innerHTML = '<tr><td colspan="7">Log in to view shipments.</td></tr>';
+        return;
+      }
+
+      const res = await fetch('/shipments', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!res.ok) {
+        setMessage('Failed to load shipments.', true);
+        return;
+      }
+
+      const data = await res.json();
+      shipmentsBody.innerHTML = '';
+
+      for (const s of data.shipments) {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>${s.tracking_code}</td>
+          <td>${s.sender_name}</td>
+          <td>${s.recipient_name}</td>
+          <td>${s.origin}</td>
+          <td>${s.destination}</td>
+          <td>
+            <select data-id="${s.id}" class="statusSelect">
+              <option value="pending" ${s.status === 'pending' ? 'selected' : ''}>pending</option>
+              <option value="in_transit" ${s.status === 'in_transit' ? 'selected' : ''}>in_transit</option>
+              <option value="delivered" ${s.status === 'delivered' ? 'selected' : ''}>delivered</option>
+            </select>
+          </td>
+          <td>
+            <button onclick="updateStatus(${s.id})">Save</button>
+            <button onclick="deleteShipment(${s.id})">Delete</button>
+          </td>
+        `;
+        shipmentsBody.appendChild(row);
+      }
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('loginEmail').value;
+      const password = document.getElementById('loginPassword').value;
+
+      const res = await fetch('/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setMessage(data.error || 'Login failed', true);
+        return;
+      }
+
+      token = data.token;
+      localStorage.setItem('shipment_token', token);
+      setMessage(`Logged in as ${data.user.email}`);
+      loadShipments();
+    });
+
+    document.getElementById('createForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!token) {
+        setMessage('Log in first before creating a shipment.', true);
+        return;
+      }
+
+      const payload = {
+        tracking_code: document.getElementById('trackingCode').value,
+        sender_name: document.getElementById('senderName').value,
+        recipient_name: document.getElementById('recipientName').value,
+        origin: document.getElementById('origin').value,
+        destination: document.getElementById('destination').value,
+      };
+
+      const res = await fetch('/shipments', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setMessage(data.error || 'Could not create shipment', true);
+        return;
+      }
+
+      e.target.reset();
+      setMessage(`Created shipment ${data.shipment.tracking_code}`);
+      loadShipments();
+    });
+
+    async function updateStatus(id) {
+      const select = document.querySelector(`.statusSelect[data-id="${id}"]`);
+      const res = await fetch(`/shipments/${id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ status: select.value }),
+      });
+
+      if (!res.ok) {
+        setMessage('Failed to update status', true);
+        return;
+      }
+
+      setMessage('Shipment status updated');
+      loadShipments();
+    }
+
+    async function deleteShipment(id) {
+      const res = await fetch(`/shipments/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+
+      if (!res.ok) {
+        setMessage('Failed to delete shipment', true);
+        return;
+      }
+
+      setMessage('Shipment deleted');
+      loadShipments();
+    }
+
+    loadShipments();
+  </script>
+</body>
+</html>
